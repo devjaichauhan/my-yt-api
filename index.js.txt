@@ -1,0 +1,63 @@
+// api/index.js
+const ytdl = require('@distube/ytdl-core');
+
+module.exports = async (req, res) => {
+    // CORS Headers
+    res.setHeader('Access-Control-Allow-Credentials', true);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version');
+
+    if (req.method === 'OPTIONS') {
+        res.status(200).end();
+        return;
+    }
+
+    const videoUrl = req.query.url;
+
+    if (!videoUrl || !ytdl.validateURL(videoUrl)) {
+        return res.status(400).json({ error: 'Please enter a valid YouTube or Shorts URL' });
+    }
+
+    try {
+        // Bypass Agent Settings takia YouTube block na kare
+        const agent = ytdl.createAgent([{ name: 'foo', value: 'bar' }]);
+        
+        const info = await ytdl.getInfo(videoUrl, { agent });
+        
+        const formats = info.formats
+            .filter(f => f.hasVideo && f.hasAudio)
+            .map(f => ({
+                url: f.url,
+                container: f.container || 'mp4',
+                qualityLabel: f.qualityLabel,
+                size: f.contentLength ? `${(parseInt(f.contentLength) / (1024 * 1024)).toFixed(1)} MB` : 'Unknown',
+                hasVideo: f.hasVideo,
+                hasAudio: f.hasAudio
+            }));
+
+        const audioFormats = ytdl.filterFormats(info.formats, 'audioonly');
+        if(audioFormats.length > 0) {
+            formats.push({
+                url: audioFormats[0].url,
+                container: 'mp3',
+                qualityLabel: 'Audio Only (MP3)',
+                size: audioFormats[0].contentLength ? `${(parseInt(audioFormats[0].contentLength) / (1024 * 1024)).toFixed(1)} MB` : 'Unknown',
+                hasVideo: false,
+                hasAudio: true
+            });
+        }
+
+        return res.json({
+            title: info.videoDetails.title,
+            thumbnail: info.videoDetails.thumbnails[info.videoDetails.thumbnails.length - 1].url,
+            author: info.videoDetails.author.name,
+            duration: new Date(parseInt(info.videoDetails.lengthSeconds) * 1000).toISOString().substr(11, 8).replace(/^00:/, ''),
+            formats: formats
+        });
+
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json({ error: 'YouTube Security Block. Please try another link or wait.' });
+    }
+};
